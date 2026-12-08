@@ -1,0 +1,28 @@
+name: Build Windows EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install PySide6 pyinstaller
+      - name: Run logic test
+        run: |
+          python -c "import luanma_app as m; _, enc, dec = m.build_mapping(); s = '\u6d4b\u8bd5 Hello 2026!'; g = ''.join(enc.get(c, c) for c in s); r = ''.join(dec.get(c, c) for c in g); assert g != s and r == s; print('Test PASSED')"
+      - name: Build exe
+        run: pyinstaller --noconsole --onefile --name "DaShenLuanMa" luanma_app.py
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: HongZaiLuanMa-Windows-EXE
+          path: dist/*.exe
