@@ -17,17 +17,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-# 固定种子：确保每次启动映射表完全一致，且保留原有中文映射不变
+# 固定种子：确保映射表唯一且固定
 MAPPING_SEED = 20260412
 
 I18N = {
     "zh": {
-        "title": "大神牌乱码转换器",
+        "title": "宏仔乱码转换器 v1.0",
         "dir_group": "转换方向",
         "auto": "自动判断",
         "encode": "原文 → 乱码",
         "decode": "乱码 → 原文",
-        "include_en": "同时转换英文字母 (A-Z / a-z)",
+        "include_en": "同时转换英文字母和数字 (A-Z / a-z / 0-9)",
         "lang_btn": "EN",
         "in_group": "输入",
         "placeholder": "在此输入中文、英文或乱码...",
@@ -37,19 +37,20 @@ I18N = {
         "desc_group": "说明",
         "desc": (
             "一字对一字，映射表固定，同一个汉字或英文字母永远变成同一个乱码。"
-            "标点、数字保持不变（英文字母可自由开关）。乱码取自扩展A/B区，"
+            "标点保持不变（英文字母、数字可开关）。乱码取自扩展A/B区，"
             "如显示为方框，请换带 SimSun-ExtB / 花园明朝 / 思源宋体的设备或字体。"
             "这是固定替换，不是加密。"
         ),
         "status_count": "已转换 {n} 字",
+        "status_bug": "⚠️ 转换异常 (Failed)",
     },
     "en": {
-        "title": "Garble Text Converter",
+        "title": "Hongzai Garble Converter v1.0",
         "dir_group": "Direction",
         "auto": "Auto",
         "encode": "Text → Garble",
         "decode": "Garble → Text",
-        "include_en": "Convert English letters (A-Z / a-z)",
+        "include_en": "Convert English letters & numbers (A-Z / a-z / 0-9)",
         "lang_btn": "中文",
         "in_group": "Input",
         "placeholder": "Enter Chinese, English, or garbled text...",
@@ -58,23 +59,18 @@ I18N = {
         "copied": "Copied ✓",
         "desc_group": "Notes",
         "desc": (
-            "Fixed 1-to-1 substitution: each Chinese character (and English letter when enabled) "
-            "always maps to the same CJK Ext A/B glyph. Numbers and punctuation stay unchanged. "
+            "Fixed 1-to-1 substitution: each Chinese character, English letter, or number "
+            "always maps to the same CJK Ext A/B glyph. Punctuation stays unchanged. "
             "If boxes appear, use a font with SimSun-ExtB / HanaMin / Noto Serif CJK. "
             "This is fixed substitution, not encryption."
         ),
         "status_count": "Converted: {n}",
+        "status_bug": "⚠️ Conversion Error",
     },
 }
 
 
 def build_mapping(seed: int = MAPPING_SEED):
-    """
-    构建 1 对 1 固定映射表：
-    - 常用汉字基本区 (U+4E00 - U+9FFF, 20,992 字)
-    - 英文字母 (A-Z, a-z, 52 个，大小写区分)
-    两者分别映射到扩展 A/B 区中互不重叠的字符，保证双向转换 100% 无损可逆。
-    """
     basic_cjk = [chr(cp) for cp in range(0x4E00, 0x9FFF + 1)]
     en_chars = list(string.ascii_letters + string.digits)
     ext_pool = [chr(cp) for cp in range(0x3400, 0x4DB5 + 1)] + [
@@ -91,7 +87,6 @@ def build_mapping(seed: int = MAPPING_SEED):
     encode_en_only = dict(zip(en_chars, en_mapped))
     encode_zh_en = {**encode_zh_only, **encode_en_only}
 
-    # 解码表同时兼容中文和英文乱码（目标字符集完全互斥）
     decode_all = {
         **dict(zip(cjk_mapped, basic_cjk)),
         **dict(zip(en_mapped, en_chars)),
@@ -206,6 +201,11 @@ class GarbleConverterWindow(QMainWindow):
         self.resize(580, 650)
         self.setMinimumSize(480, 540)
 
+        # 彩蛋状态变量
+        self.bug_triggered = False
+        self.unlock_names = ["梁政宏", "黄旨酋", "罗成熙", "张永卓", "王焕"]
+        self.egg_phrases = ["[自动翻译]我在", "[自动翻译]今天多少号", "[自动翻译]你违反了"]
+
         self.encode_zh_only, self.encode_zh_en, self.decode_all = build_mapping()
         self._init_ui()
         self.setStyleSheet(RETRO_DARK_QSS)
@@ -297,7 +297,7 @@ class GarbleConverterWindow(QMainWindow):
         self.status_count = QLabel()
         self.status_count.setObjectName("StatusCell")
         self.status_count.setAlignment(Qt.AlignCenter)
-        self.status_count.setMinimumWidth(120)
+        self.status_count.setMinimumWidth(130)
 
         status_layout.addWidget(self.status_dir, stretch=1)
         status_layout.addWidget(self.status_count)
@@ -338,10 +338,39 @@ class GarbleConverterWindow(QMainWindow):
 
     def convert(self, *_):
         text = self.input_edit.toPlainText()
+        if not text:
+            self.output_edit.setPlainText("")
+            self.status_count.setText(self._t("status_count").format(n=0))
+            return
+
+        # 检查是否输入了五个大名之一（触发解锁）
+        if any(name in text for name in self.unlock_names):
+            self.bug_triggered = False
+
         encode_table = self._get_encode_table()
         direction = self._resolve_direction(text, encode_table)
-        table = encode_table if direction == "encode" else self.decode_all
 
+        # 5% 概率触发彩蛋（仅在解码为中文时触发，且之前未处于锁死状态）
+        if direction == "decode" and not self.bug_triggered:
+            # 5% 几率 = 随机数在 0 到 0.05 之间
+            if random.random() < 0.05:
+                self.bug_triggered = True
+
+        # 如果彩蛋处于激活状态，强制输出随机的三句话之一
+        if self.bug_triggered:
+            # 根据输入文本的哈希值或实时随机，确保同一输入显示稳定或随机一句话
+            # 此处用基于文本的哈希随机，既有随机感，又避免打字时每秒闪烁跳变
+            random_seed = sum(ord(c) for c in text)
+            rng = random.Random(random_seed)
+            egg_msg = rng.choice(self.egg_phrases)
+
+            self.output_edit.setPlainText(egg_msg)
+            self.status_dir.setText(self._t("status_bug"))
+            self.status_count.setText("ERR: 0x2026")
+            return
+
+        # 正常翻译逻辑
+        table = encode_table if direction == "encode" else self.decode_all
         converted_count = 0
         result_chars = []
         for ch in text:
